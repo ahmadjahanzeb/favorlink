@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 
 import streamlit as st
+import streamlit.components.v1 as components
 
 # ---- friendly check: tell the owner exactly which file is missing from GitHub ----
 _HERE = Path(__file__).parent
@@ -77,6 +78,19 @@ def restore_and_check_session():
         st.session_state.last_active = time.time()
 
 
+def scroll_to(css_class):
+    """Smoothly scroll the page to an element (Streamlit has no built-in scroll)."""
+    components.html(f"""<script>
+      let tries = 0;
+      const jump = () => {{
+        const el = window.parent.document.querySelector(".{css_class}");
+        if (el) {{ el.scrollIntoView({{behavior: "smooth", block: "start"}}); }}
+        else if (tries++ < 20) {{ setTimeout(jump, 100); }}
+      }};
+      setTimeout(jump, 150);
+    </script>""", height=0)
+
+
 def go(view, **kw):
     st.session_state.auth_view = view
     st.session_state.update(kw)
@@ -105,7 +119,7 @@ def hero():
         st.write("")
         a, b = st.columns(2, gap="medium")
         if a.button("Join free →", key="tile_join", width="stretch"):
-            go("signup")
+            go("signup", scroll_to_form=True)
         if b.button("Try the demo →", key="tile_demo", width="stretch"):
             user = demo_login("ahmed@demo.com")
             if user:
@@ -273,7 +287,10 @@ def auth_page():
     topbar()
     hero()
     st.write("")
-    st.markdown("<h3 id='join' style='margin-top:1.2rem'>👋 Log in or join FavorLink</h3>", unsafe_allow_html=True)
+    with st.container(key="join_form"):
+        st.markdown("<h3 style='margin-top:1.2rem'>👋 Log in or join FavorLink</h3>", unsafe_allow_html=True)
+    if st.session_state.pop("scroll_to_form", False):
+        scroll_to("st-key-join_form")
     left, right = st.columns([1.15, 0.85], gap="large")
     with left:
         view = st.session_state.get("auth_view", "login")
