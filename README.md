@@ -40,8 +40,8 @@ Ali accepts → both mark done → Hamza earns 3 credits and moves up a trust le
 Smart matching works offline (no paid API) and understands English + Roman Urdu (e.g. "dawai pickup", "roti banana").
 
 ## Security
-- **Sign-up rules:** valid name, real email (disposable domains blocked), strong password
-  (8+ chars, upper + lower case, number, symbol, not common, not containing your name/email), with a live strength meter.
+- **Sign-up rules:** valid name, real email (disposable domains blocked), and a password with at least 8 characters,
+  an uppercase letter, a lowercase letter and a symbol. A live checklist and friendly alerts under each field explain how to fix mistakes.
 - **Email verification:** 6-digit one-time code, stored only as a hash, expires in 10 min, max 5 tries,
   60 s resend cooldown and max 5 codes per hour. Unverified accounts cannot log in.
 - **Login protection:** 5 wrong passwords lock the account for 15 min; error messages never reveal

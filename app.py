@@ -5,7 +5,6 @@ import time
 from pathlib import Path
 
 import streamlit as st
-import streamlit.components.v1 as components
 
 # ---- friendly check: tell the owner exactly which file is missing from GitHub ----
 _HERE = Path(__file__).parent
@@ -25,8 +24,8 @@ from community import activity_feed
 from auth import (community_stats, demo_login, get_user, login_user, register_user, reset_password,
                   send_code, verify_email)
 from database import DEMO_PASSWORD, init_db
-from security import (SESSION_IDLE_MINUTES, make_token, new_challenge, password_checks, password_strength, read_token,
-                      seconds_until_resend)
+from security import (SESSION_IDLE_MINUTES, city_problem, email_problem, make_token, name_problem, new_challenge,
+                      password_checks, password_problems, password_strength, read_token, seconds_until_resend)
 
 st.set_page_config(page_title="FavorLink", page_icon="🔗", layout="wide")
 
@@ -78,19 +77,6 @@ def restore_and_check_session():
         st.session_state.last_active = time.time()
 
 
-def scroll_to(css_class):
-    """Smoothly scroll the page to an element (Streamlit has no built-in scroll)."""
-    components.html(f"""<script>
-      let tries = 0;
-      const jump = () => {{
-        const el = window.parent.document.querySelector(".{css_class}");
-        if (el) {{ el.scrollIntoView({{behavior: "smooth", block: "start"}}); }}
-        else if (tries++ < 20) {{ setTimeout(jump, 100); }}
-      }};
-      setTimeout(jump, 150);
-    </script>""", height=0)
-
-
 def go(view, **kw):
     st.session_state.auth_view = view
     st.session_state.update(kw)
@@ -119,7 +105,7 @@ def hero():
         st.write("")
         a, b = st.columns(2, gap="medium")
         if a.button("Join free →", key="tile_join", width="stretch"):
-            go("signup", scroll_to_form=True)
+            go("signup", auth_focus=True)
         if b.button("Try the demo →", key="tile_demo", width="stretch"):
             user = demo_login("ahmed@demo.com")
             if user:
@@ -154,7 +140,9 @@ def demo_box():
 def password_rules_view(pw, name, email):
     score, label = password_strength(pw, name, email)
     st.progress(score / 100, text=f"Password strength: **{label}**" if pw else "Password strength")
-    rows = "".join(f"<div class='fl-rule {'fl-ok' if ok else 'fl-no'}'>{'✔' if ok else '○'} {rule}</div>"
+    # once something is typed, unmet rules turn red so it's obvious what's missing
+    rows = "".join(f"<div class='fl-rule {'fl-ok' if ok else ('fl-bad' if pw else 'fl-no')}'>"
+                   f"{'✔' if ok else ('✖' if pw else '○')} {rule}</div>"
                    for rule, ok in password_checks(pw, name, email))
     st.markdown(rows, unsafe_allow_html=True)
     return score == 100
@@ -179,7 +167,13 @@ def login_view():
                 st.session_state.challenge = new_challenge()
                 st.session_state.login_err = "That answer isn't right. Here's a new question."
                 st.rerun()
-            status, user, msg = login_user(email, pw)
+            status, user, msg = "skip", None, ""
+            if not email.strip() or not pw:
+                st.warning("Please type both your **email** and your **password**, then press Log in.", icon="⚠️")
+            elif email_problem(email):
+                st.warning(email_problem(email), icon="⚠️")
+            else:
+                status, user, msg = login_user(email, pw)
             if status in ("bad", "locked"):
                 st.session_state.login_fails = fails + 1
                 st.session_state.pop("challenge", None)
@@ -192,34 +186,74 @@ def login_view():
             elif status == "unverified":
                 ok, info, code = send_code(user["email"], "verify")
                 go("verify", pending_email=user["email"], code_info=info, demo_code=code)
-            else:
-                st.error(msg)
+            elif status != "skip":
+                hint = " Check your email and password, or use **Forgot your password?** below." if status == "bad" else ""
+                st.error(msg + hint, icon="✋")
     if st.button("Forgot your password?", type="tertiary"):
-        go("forgot")
+        go("forgot", auth_focus=True)
+
+
+def field_alert(problem):
+    """Show a friendly warning right under the field: what's wrong and how to fix it."""
+    if problem:
+        st.warning(problem, icon="⚠️")
 
 
 def signup_view():
-    st.caption("All fields marked * are required.")
+    st.caption("All fields marked * are required. Press **Enter** after typing in a box to check it.")
     name = st.text_input("Full name *", max_chars=50, placeholder="e.g. Ayesha Khan")
+    field_alert(name_problem(name))
     email = st.text_input("Email *", max_chars=120, placeholder="you@gmail.com")
+    field_alert(email_problem(email))
     city = st.text_input("City", max_chars=50, placeholder="e.g. Bahawalpur")
-    pw = st.text_input("Password *", type="password", max_chars=128, help="Press Enter after typing to check it.")
-    strong = password_rules_view(pw, name, email)
+    field_alert(city_problem(city))
+    pw = st.text_input("Password *", type="password", max_chars=128,
+                       help="At least 8 characters, with a capital letter, a small letter and a symbol.")
+    password_rules_view(pw, name, email)
+    tips = password_problems(pw) if pw else []
+    if tips:
+        st.warning("**Your password needs a small fix:**\n\n" + "\n".join(f"- {t}" for t in tips), icon="🔐")
     pw2 = st.text_input("Confirm password *", type="password", max_chars=128)
     if pw2:
-        st.markdown("<div class='fl-rule fl-ok'>✔ Passwords match</div>" if pw == pw2 else
-                    "<div class='fl-rule' style='color:#B91C1C'>✖ Passwords don't match</div>", unsafe_allow_html=True)
-    agree = st.checkbox("I agree to be respectful, honest about my skills and to keep people's details private.")
-    ready = strong and pw == pw2 and agree and name and email
-    if st.button("Create account", type="primary", width="stretch", disabled=not ready):
-        ok, msg = register_user(name, email, pw, city, confirm=pw2)
-        if ok:
-            sent, info, code = send_code(email, "verify")
-            go("verify", pending_email=email.strip().lower(), code_info=info, demo_code=code)
+        if pw == pw2:
+            st.markdown("<div class='fl-rule fl-ok'>✔ Passwords match</div>", unsafe_allow_html=True)
         else:
-            st.error(msg)
-    if not ready:
-        st.caption("The button turns on when every rule is met and you've ticked the agreement.")
+            field_alert("The two passwords don't match. Type exactly the same password again in **Confirm password**.")
+    agree = st.checkbox("I agree to be respectful, honest about my skills and to keep people's details private.")
+    if st.button("Create account", type="primary", width="stretch"):
+        problems = []
+        if not name.strip():
+            problems.append("**Full name:** type your name, for example *Ayesha Khan*.")
+        elif name_problem(name):
+            problems.append("**Full name:** " + name_problem(name))
+        if not email.strip():
+            problems.append("**Email:** type your email, for example *name@gmail.com*.")
+        elif email_problem(email):
+            problems.append("**Email:** " + email_problem(email))
+        if city_problem(city):
+            problems.append("**City:** " + city_problem(city))
+        if not pw:
+            problems.append("**Password:** choose a password with 8+ characters, a capital letter, a small letter and a symbol.")
+        elif tips:
+            problems.append("**Password:** " + " ".join(tips))
+        if pw and not pw2:
+            problems.append("**Confirm password:** type your password a second time.")
+        elif pw and pw != pw2:
+            problems.append("**Confirm password:** it doesn't match. Type exactly the same password again.")
+        if not agree:
+            problems.append("**Agreement:** tick the box above the button.")
+        if problems:
+            st.error("**Almost there! Please fix these and try again:**\n\n" + "\n".join(f"- {p}" for p in problems),
+                     icon="✋")
+        else:
+            with st.spinner("Creating your account…"):
+                ok, msg = register_user(name, email, pw, city, confirm=pw2)
+                if ok:
+                    sent, info, code = send_code(email, "verify")
+            if ok:
+                go("verify", pending_email=email.strip().lower(), code_info=info, demo_code=code)
+            st.error(msg, icon="✋")
+    st.caption("💡 Example of a good password: `Blue#Mango` or `Sunny@Days`")
 
 
 def verify_view():
@@ -271,9 +305,13 @@ def reset_view():
         st.markdown(f"<div class='fl-code'>{st.session_state.demo_code}</div>", unsafe_allow_html=True)
     code = st.text_input("6-digit code", max_chars=6)
     pw = st.text_input("New password", type="password", max_chars=128)
-    strong = password_rules_view(pw, "", email)
+    password_rules_view(pw, "", email)
+    if pw and password_problems(pw):
+        st.warning("**Your password needs a small fix:**\n\n" + "\n".join(f"- {t}" for t in password_problems(pw)), icon="🔐")
     pw2 = st.text_input("Confirm new password", type="password", max_chars=128)
-    if st.button("Change password", type="primary", width="stretch", disabled=not (strong and pw == pw2 and code)):
+    if pw2 and pw != pw2:
+        field_alert("The two passwords don't match. Type exactly the same password again.")
+    if st.button("Change password", type="primary", width="stretch"):
         ok, msg = reset_password(email, code, pw, pw2)
         if ok:
             st.session_state.flash = msg
@@ -283,14 +321,15 @@ def reset_view():
         go("login")
 
 
-def auth_page():
-    topbar()
-    hero()
-    st.write("")
+def auth_section(focused):
     with st.container(key="join_form"):
-        st.markdown("<h3 style='margin-top:1.2rem'>👋 Log in or join FavorLink</h3>", unsafe_allow_html=True)
-    if st.session_state.pop("scroll_to_form", False):
-        scroll_to("st-key-join_form")
+        if focused:
+            if st.button("← Back to home", type="tertiary", key="back_home"):
+                st.session_state.auth_focus = False
+                go("login", pending_email=None, demo_code=None, code_info=None)
+            st.markdown("<h3>👋 Join FavorLink or log in</h3>", unsafe_allow_html=True)
+        else:
+            st.markdown("<h3 style='margin-top:1.2rem'>👋 Log in or join FavorLink</h3>", unsafe_allow_html=True)
     left, right = st.columns([1.15, 0.85], gap="large")
     with left:
         view = st.session_state.get("auth_view", "login")
@@ -299,7 +338,7 @@ def auth_page():
                 choice = st.segmented_control("Account", ["Log in", "Sign up"], default="Log in" if view == "login" else "Sign up",
                                               key=f"auth_switch_{view}", label_visibility="collapsed", width="stretch")
                 if choice and choice.lower().replace(" ", "") != view:
-                    go("login" if choice == "Log in" else "signup")
+                    go("login" if choice == "Log in" else "signup", auth_focus=True)
                 if view == "login":
                     login_view()
                 else:
@@ -314,6 +353,21 @@ def auth_page():
             st.caption("ℹ️ Email sending is in demo mode: verification codes are shown on screen.")
     with right:
         demo_box()
+
+
+def auth_page():
+    topbar()
+    # After "Join free" (or any step like verify / reset), show the form FIRST, right under the top bar,
+    # so nobody has to scroll to find it.
+    focused = st.session_state.get("auth_focus") or st.session_state.get("auth_view", "login") != "login"
+    if focused:
+        auth_section(focused=True)
+        st.divider()
+        hero()
+    else:
+        hero()
+        st.write("")
+        auth_section(focused=False)
 
 
 # ---------------- main ----------------

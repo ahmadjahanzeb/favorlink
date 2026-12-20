@@ -71,46 +71,98 @@ def validate_email(email):
 
 
 def password_checks(password, name="", email=""):
-    """List of (rule, passed) so the UI can show a live checklist."""
+    """The 4 password rules, as (rule, passed), for the live checklist."""
     p = password or ""
-    low = p.lower()
-    personal = [w for w in re.split(r"[\s@._-]+", f"{name} {email.split('@')[0] if email else ''}".lower())
-                if len(w) >= 3]
     return [
         ("At least 8 characters", len(p) >= 8),
         ("An uppercase letter (A–Z)", bool(re.search(r"[A-Z]", p))),
         ("A lowercase letter (a–z)", bool(re.search(r"[a-z]", p))),
-        ("A number (0–9)", bool(re.search(r"\d", p))),
-        ("A symbol (like ! @ # $ %)", bool(re.search(r"[^A-Za-z0-9]", p))),
-        ("Not a common password", bool(p) and low not in COMMON_PASSWORDS),
-        ("Doesn't contain your name or email", bool(p) and not any(w in low for w in personal)),
-        ("No spaces at the start or end", p == p.strip()),
+        ("A symbol (like ! @ # $ %)", bool(re.search(r"[^A-Za-z0-9\s]", p))),
     ]
 
 
 def password_strength(password, name="", email=""):
     """0–100 score + label for the strength meter."""
     checks = password_checks(password, name, email)
-    score = int(100 * sum(ok for _, ok in checks) / len(checks))
-    if len(password or "") >= 12 and score == 100:
+    passed = sum(ok for _, ok in checks)
+    score = int(100 * passed / len(checks))
+    if passed == 4 and len(password or "") >= 12:
         label = "Very strong 💪"
-    elif score == 100:
+    elif passed == 4:
         label = "Strong ✅"
-    elif score >= 70:
-        label = "Okay, almost there"
-    elif score >= 40:
+    elif passed == 3:
+        label = "Almost there"
+    elif passed == 2:
         label = "Weak"
     else:
         label = "Very weak"
     return score, label
 
 
+# ---------------- friendly alerts: what's wrong + how to fix it ----------------
+def password_problems(password):
+    """Plain-language fixes for each rule the password doesn't meet yet."""
+    p = password or ""
+    tips = []
+    if len(p) < 8:
+        tips.append(f"Make it at least 8 characters long (you have {len(p)}).")
+    if not re.search(r"[A-Z]", p):
+        tips.append("Add a capital letter, for example **A**, **M** or **Z**.")
+    if not re.search(r"[a-z]", p):
+        tips.append("Add a small letter, for example **a**, **m** or **z**.")
+    if not re.search(r"[^A-Za-z0-9\s]", p):
+        tips.append("Add a symbol, for example **!  @  #  $  %**.")
+    return tips
+
+
+def name_problem(name):
+    n = (name or "").strip()
+    if not n:
+        return None
+    if re.search(r"\d", n):
+        return "Your name can't contain numbers. Type it with letters only, for example **Ayesha Khan**."
+    if len(n) < 2:
+        return "Your name is too short. Type at least 2 letters."
+    if not NAME_RE.match(n):
+        return "Your name can only use letters and spaces (dots, hyphens and apostrophes are fine). Example: **Ayesha Khan**."
+    return None
+
+
+def email_problem(email):
+    e = (email or "").strip().lower()
+    if not e:
+        return None
+    if " " in e:
+        return "Remove the spaces from your email. Example: **ayesha.khan@gmail.com**."
+    if "@" not in e:
+        return "Your email is missing the **@** sign. It should look like **name@gmail.com**."
+    if e.count("@") > 1:
+        return "Your email has more than one **@**. It should have exactly one, like **name@gmail.com**."
+    local, domain = e.split("@")
+    if not local:
+        return "Type your name part before the **@**, like **ayesha**@gmail.com."
+    if "." not in domain or domain.endswith(".") or domain.startswith("."):
+        return "Your email needs a full ending after the @, like **@gmail.com** or **@yahoo.com**."
+    if domain in DISPOSABLE_DOMAINS:
+        return "Temporary email addresses aren't allowed. Please use Gmail, Yahoo, Outlook or your university email."
+    if not EMAIL_RE.match(e) or ".." in e:
+        return "That email doesn't look right. Check for typos. It should look like **name@gmail.com**."
+    return None
+
+
+def city_problem(city):
+    c = (city or "").strip()
+    if c and not CITY_RE.match(c):
+        return "City can only contain letters and spaces, for example **Bahawalpur**."
+    return None
+
+
 def validate_password(password, name="", email=""):
     if len(password or "") > LIMITS["password"]:
         return False, "Password is too long (max 128 characters)."
-    failed = [rule for rule, ok in password_checks(password, name, email) if not ok]
-    if failed:
-        return False, "Password still needs: " + "; ".join(failed) + "."
+    tips = password_problems(password)
+    if tips:
+        return False, "Your password needs a small fix: " + " ".join(t.replace("**", "") for t in tips)
     return True, password
 
 
